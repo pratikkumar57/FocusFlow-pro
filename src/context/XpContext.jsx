@@ -1,52 +1,128 @@
-import { createContext, useContext, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useCallback,
+} from "react";
 
-const XpContext = createContext();
+import {
+  addXP as addXPToStorage,
+  getXP,
+  getXPHistory,
+} from "../utils/xp";
+
+const XpContext = createContext(null);
+
+function calculateLevel(xp) {
+  return Math.floor(Math.sqrt(xp / 100)) + 1;
+}
+
+function calculateLevelTitle(level) {
+  if (level >= 10) return "Legend";
+  if (level >= 7) return "Master";
+  if (level >= 5) return "Expert";
+  if (level >= 3) return "Focused";
+  if (level >= 2) return "Learner";
+
+  return "Beginner";
+}
 
 export function XpProvider({ children }) {
-  const [xp, setXp] = useState(() => {
-    return (
-      Number(
-        localStorage.getItem("focusflow_xp")
-      ) || 0
+  const [xp, setXp] = useState(getXP);
+
+  const [xpHistory, setXpHistory] = useState(
+    getXPHistory
+  );
+
+  const syncXP = useCallback(() => {
+    setXp(getXP());
+    setXpHistory(getXPHistory());
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("storage", syncXP);
+    window.addEventListener("focus", syncXP);
+
+    window.addEventListener(
+      "focusflow:xp-updated",
+      syncXP
     );
-  });
 
-  const addXP = (amount) => {
-    const newXP = xp + amount;
+    const handleVisibility = () => {
+      if (!document.hidden) syncXP();
+    };
 
-    setXp(newXP);
-
-    localStorage.setItem(
-      "focusflow_xp",
-      newXP
+    document.addEventListener(
+      "visibilitychange",
+      handleVisibility
     );
-  };
 
-  const level =
-    Math.floor(
-      Math.sqrt(xp / 100)
-    ) + 1;
+    return () => {
+      window.removeEventListener("storage", syncXP);
+      window.removeEventListener("focus", syncXP);
 
-  const levelTitle =
-    level >= 10
-      ? "Legend"
-      : level >= 7
-      ? "Master"
-      : level >= 5
-      ? "Expert"
-      : level >= 3
-      ? "Focused"
-      : level >= 2
-      ? "Learner"
-      : "Beginner";
+      window.removeEventListener(
+        "focusflow:xp-updated",
+        syncXP
+      );
+
+      document.removeEventListener(
+        "visibilitychange",
+        handleVisibility
+      );
+    };
+  }, [syncXP]);
+
+  const addXP = useCallback(
+    (amount, source = "Activity") => {
+      try {
+        const updatedXP = addXPToStorage(amount, source);
+
+        setXp(updatedXP);
+        setXpHistory(getXPHistory());
+
+        return updatedXP;
+      } catch (error) {
+        console.error("XP update failed:", error);
+        return getXP();
+      }
+    },
+    []
+  );
+
+  const level = calculateLevel(xp);
+
+  const levelTitle = calculateLevelTitle(level);
+
+  const currentLevelXP =
+    100 * Math.pow(level - 1, 2);
+
+  const nextLevelXP =
+    100 * Math.pow(level, 2);
+
+  const levelProgress = Math.min(
+    100,
+    Math.max(
+      0,
+      ((xp - currentLevelXP) /
+        (nextLevelXP - currentLevelXP)) *
+        100
+    )
+  );
 
   return (
     <XpContext.Provider
       value={{
         xp,
+        xpHistory,
         level,
         levelTitle,
+        levelProgress,
+        currentLevelXP,
+        nextLevelXP,
         addXP,
+        syncXP,
       }}
     >
       {children}
@@ -54,5 +130,14 @@ export function XpProvider({ children }) {
   );
 }
 
-export const useXP = () =>
-  useContext(XpContext);
+export function useXP() {
+  const context = useContext(XpContext);
+
+  if (!context) {
+    throw new Error(
+      "useXP must be used inside XpProvider"
+    );
+  }
+
+  return context;
+}
